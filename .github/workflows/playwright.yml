@@ -1,83 +1,71 @@
 # ══════════════════════════════════════════════════════════════════════════════
-# Playwright E2E Tests
+# Playwright E2E Tests – CI
 #
-# PURPOSE:
-#   Runs the full Playwright test suite against the deployed production
-#   environment on every push to main. Uploads the HTML report as an artifact
-#   so results can be reviewed directly in the GitHub Actions UI.
+# TRIGGER: every push to `main` (plus manual runs from the Actions tab)
 #
-# TRIGGER: push to main
+# WHAT IT DOES:
+#   1. Installs root dependencies (@playwright/test) and Chromium
+#   2. Runs ALL Playwright tests (UI + API specs under tests/)
+#   3. Uploads the HTML report (and raw test-results on failure) as artifacts
 #
 # NOTES:
-#   - Tests run against https://eventhub.rahulshettyacademy.com (live site)
-#   - Chromium only (as configured in playwright.config.ts)
-#   - HTML report is retained for 30 days as a downloadable artifact
+#   - Tests run against the baseURL in playwright.config.ts (live EventHub site)
+#   - The job FAILS if any test fails, but the report is uploaded regardless
+#   - Download the report from the run summary → Artifacts → playwright-report,
+#     unzip, then run:  npx playwright show-report <unzipped-folder>
 # ══════════════════════════════════════════════════════════════════════════════
 
-name: Playwright E2E Tests
+name: Playwright Tests
 
 on:
   push:
     branches: [main]
-
-  # Allow manual runs from the GitHub Actions UI
   workflow_dispatch:
 
 concurrency:
   group: playwright-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  NODE_VERSION: '21.7.1'
-
 jobs:
-
-  # ╔═══════════════════════════════════════════════════════════════════════════
-  # ║  Playwright Tests
-  # ║  Installs dependencies, runs all specs, and uploads the HTML report.
-  # ╚═══════════════════════════════════════════════════════════════════════════
   playwright:
     name: Run Playwright Tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
     steps:
-      # ── Checkout ─────────────────────────────────────────────────────────────
       - name: Checkout code
         uses: actions/checkout@v4
 
-      # ── Node.js setup ─────────────────────────────────────────────────────────
-      - name: Setup Node.js ${{ env.NODE_VERSION }}
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: 'npm'
+          node-version: 20
+          cache: npm
           cache-dependency-path: package-lock.json
 
-      # ── Install root dependencies ────────────────────────────────────────────
       - name: Install dependencies
         run: npm ci
 
-      # ── Install Playwright browsers ──────────────────────────────────────────
-      # Only installs Chromium (--with-deps installs OS-level dependencies too)
-      - name: Install Playwright browsers
+      - name: Install Playwright Chromium (with OS deps)
         run: npx playwright install chromium --with-deps
 
-      # ── Run all Playwright tests ─────────────────────────────────────────────
-      # Tests run against the live site defined in playwright.config.ts.
-      # --reporter=html,line gives a browsable HTML report + inline line output.
-      # `|| true` ensures the artifact upload step always runs even if tests fail.
       - name: Run Playwright tests
         run: npx playwright test --reporter=html,line
-        continue-on-error: true
+        env:
+          CI: true
 
-      # ── Upload HTML report as artifact ───────────────────────────────────────
-      # The report is generated in playwright-report/ by the html reporter.
-      # Retained for 30 days so the team can review results after a run.
-      - name: Upload Playwright HTML report
+      - name: Upload HTML report
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: playwright-report-${{ github.run_id }}
+          name: playwright-report
           path: playwright-report/
           retention-days: 30
+
+      - name: Upload test results (screenshots, videos) on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results/
+          retention-days: 7

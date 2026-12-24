@@ -1,6 +1,6 @@
 # EventHub — Booking Management Test Scenarios
 
-Generated: 2026-03-06
+Generated: 2026-03-06 · Updated: 2026-11-27 (added TC-008–009, 110–114, 207–211, 309–315, 409–415, 511–516)
 Scope: Booking Management (Flow 4 — View, Cancel, Clear, Refund Eligibility)
 
 ---
@@ -97,6 +97,32 @@ Scope: Booking Management (Flow 4 — View, Cancel, Clear, Refund Eligibility)
 1. Send `GET /api/bookings/ref/:ref` with valid JWT and own booking ref
 **Expected Results**: 200 response with full booking data including nested event
 **Business Rule**: `GET /api/bookings/ref/:ref` endpoint
+**Suggested Layer**: API
+
+---
+
+### TC-008: Cancel a booking directly from the bookings list card
+**Category**: Happy Path
+**Priority**: P1
+**Preconditions**: User is logged in with at least 2 bookings
+**Steps**:
+1. Navigate to `/bookings`
+2. Click `[data-testid="cancel-booking-btn"]` on the first booking card
+3. Confirm in the dialog
+**Expected Results**: Toast "Booking cancelled successfully"; dialog closes; user stays on `/bookings`; the cancelled card is removed and the other bookings remain
+**Business Rule**: Flow 4 — Cancel booking; `BookingCard` cancel mutation (no redirect, unlike the detail page)
+**Suggested Layer**: E2E
+
+---
+
+### TC-009: Filter bookings by eventId via API
+**Category**: Happy Path
+**Priority**: P2
+**Preconditions**: User has bookings for at least two different events
+**Steps**:
+1. GET `/api/bookings?eventId=<eventA>` with a valid token
+**Expected Results**: 200; every item in `data` has `eventId === eventA`; `pagination.total` equals the count for that event only
+**Business Rule**: `bookingRepository.findAll` supports `eventId` filter
 **Suggested Layer**: API
 
 ---
@@ -239,6 +265,81 @@ Scope: Booking Management (Flow 4 — View, Cancel, Clear, Refund Eligibility)
 
 ---
 
+### TC-110: Static event seat count is per-user: reduces on booking, restores on cancellation
+**Category**: Business Rule
+**Priority**: P0
+**Preconditions**: User is logged in; static event (e.g. "Marathon Chennai") is known; user has no bookings for it
+**Steps**:
+1. GET `/api/events/:id`; note `availableSeats` (S)
+2. Book 3 tickets
+3. GET event again
+4. Cancel the booking
+5. GET event again
+**Expected Results**: After booking: `availableSeats` = S − 3. After cancel: `availableSeats` = S. The DB `availableSeats` field itself is unchanged
+**Business Rule**: `withPersonalSeats` applies to ALL events (code behaviour; the domain doc says static seats are a fixed field — confirm which is intended)
+**Suggested Layer**: API
+
+---
+
+### TC-111: Bookings list is ordered newest first
+**Category**: Business Rule
+**Priority**: P2
+**Preconditions**: User has cleared bookings
+**Steps**:
+1. Book event "Tech Conference Bangalore"
+2. Book event "Holi Festival Delhi"
+3. Navigate to `/bookings`
+**Expected Results**: First card is the Holi booking (ref starts with "H"), second is the Tech booking ("T")
+**Business Rule**: `orderBy: { createdAt: 'desc' }` in bookingRepository.findAll
+**Suggested Layer**: E2E / API
+
+---
+
+### TC-112: Deleting a user-created event cascades to its bookings
+**Category**: Business Rule
+**Priority**: P1
+**Preconditions**: User created an event and booked it
+**Steps**:
+1. Note the booking id
+2. Delete the event from `/admin/events`
+3. GET `/api/bookings/:id`
+4. Navigate to `/bookings`
+**Expected Results**: API returns 404; the booking no longer appears in the list; navigating to `/bookings/:id` shows "Booking not found"
+**Business Rule**: Booking.eventId — cascade delete with Event
+**Suggested Layer**: API + E2E
+
+---
+
+### TC-113: Clear All Bookings restores seat counts for all affected events
+**Category**: Business Rule
+**Priority**: P1
+**Preconditions**: User has bookings across 2+ events (static and user-created)
+**Steps**:
+1. Note `availableSeats` for each event
+2. Note the quantities booked
+3. Clear all bookings
+4. Re-fetch events
+**Expected Results**: Every event's `availableSeats` goes back up by the total quantity the user had booked for it
+**Business Rule**: Seat count restores on cancellation; seats are computed per user
+**Suggested Layer**: API
+
+---
+
+### TC-114: Same-event FIFO fallback permanently decrements the DB seat count
+**Category**: Business Rule
+**Priority**: P1
+**Preconditions**: User has 9 bookings, all for the same event E
+**Steps**:
+1. Note `availableSeats` for E
+2. Book E again with quantity 1
+3. Clear all bookings
+4. Re-fetch E
+**Expected Results**: After clearing, `availableSeats` is 1 lower than the original value. The seat is burned permanently via `decrementSeats`, not restored by cancellation
+**Business Rule**: bookingService.createBooking `sameEventFallback` branch
+**Suggested Layer**: API
+
+---
+
 ## Security
 
 ### TC-200: Cross-user booking access returns "Access Denied" (UI)
@@ -324,6 +425,72 @@ Scope: Booking Management (Flow 4 — View, Cancel, Clear, Refund Eligibility)
 1. Send `GET /api/bookings/ref/:userA_ref` with User B's JWT
 **Expected Results**: HTTP 403; "You do not own this booking"
 **Business Rule**: `bookingService.getBookingByRef` — ownership check
+**Suggested Layer**: API
+
+---
+
+### TC-207: Clear All only deletes the caller's bookings
+**Category**: Security
+**Priority**: P0
+**Preconditions**: User A and User B (`rahulshetty1@yahoo.com`) each have at least one booking
+**Steps**:
+1. As User A: DELETE `/api/bookings`
+2. As User B: GET `/api/bookings`
+**Expected Results**: User A gets 200 with "N booking(s) cleared" where N equals A's count only; User B's bookings are untouched
+**Business Rule**: Sandbox isolation — `deleteAllForUser(userId)`
+**Suggested Layer**: API
+
+---
+
+### TC-208: Booking by User A does not reduce seats seen by User B
+**Category**: Security
+**Priority**: P1
+**Preconditions**: Two users; static event S
+**Steps**:
+1. User B: note `availableSeats` for S
+2. User A: book 5 tickets on S
+3. User B: GET S again
+**Expected Results**: User B sees the same `availableSeats` as before
+**Business Rule**: Per-user seat availability / sandbox isolation
+**Suggested Layer**: API
+
+---
+
+### TC-209: Invalid or tampered JWT is rejected on booking endpoints
+**Category**: Security
+**Priority**: P0
+**Preconditions**: None
+**Steps**:
+1. GET `/api/bookings` with `Authorization: Bearer invalid.token.here`
+2. Repeat with a token signed using a different secret
+3. Repeat with an expired token
+4. Repeat with the header `Token xyz` (no `Bearer` prefix)
+**Expected Results**: First three: 401 `Invalid or expired token`. Without the Bearer prefix: 401 `Unauthorized`
+**Business Rule**: authMiddleware
+**Suggested Layer**: API
+
+---
+
+### TC-210: Cannot book another user's private (dynamic) event
+**Category**: Security
+**Priority**: P0
+**Preconditions**: User A created event X
+**Steps**:
+1. As User B: POST `/api/bookings` with `eventId` = X and a valid body
+**Expected Results**: 404 `Event with id X not found` (the event's existence is not revealed); no booking is created
+**Business Rule**: `eventRepository.findById` ownership filter (static OR own)
+**Suggested Layer**: API
+
+---
+
+### TC-211: Booking response does not leak other users' data
+**Category**: Security
+**Priority**: P2
+**Preconditions**: User has a booking
+**Steps**:
+1. GET `/api/bookings/:id`
+**Expected Results**: The response contains `event` and the booking's own fields only, with no user record or password hash. `userId` is the caller's
+**Business Rule**: Data exposure hygiene
 **Suggested Layer**: API
 
 ---
@@ -437,6 +604,99 @@ Scope: Booking Management (Flow 4 — View, Cancel, Clear, Refund Eligibility)
 **Expected Results**: Error empty state renders: "Couldn't load bookings", "Failed to connect to the server. Please try again.", and a "Retry" button
 **Business Rule**: `isError` branch in `BookingsContent` component
 **Suggested Layer**: Component / E2E
+
+---
+
+### TC-309: Server accepts a phone number with no digits
+**Category**: Negative
+**Priority**: P1
+**Preconditions**: Valid token; static event
+**Steps**:
+1. POST `/api/bookings` with `customerPhone: "----------"` (10 dashes)
+2. Repeat with `"(((   )))  "`
+**Expected Results**: Expected: 400 "Customer phone must be at least 10 digits". Likely actual: 201. The validator counts characters, not digits, and the regex allows `-`, spaces and parentheses only. Probable bug, and inconsistent with the client check (`replace(/\D/g,'').length < 10`)
+**Business Rule**: bookingValidator `customerPhone` — "Min 10 digits"
+**Suggested Layer**: API
+
+---
+
+### TC-310: Customer field validation — name, email and phone formats
+**Category**: Negative
+**Priority**: P1
+**Preconditions**: Valid token; static event
+**Steps**:
+1. POST with `customerName: "A"`
+2. POST with `customerName: "   "`
+3. POST with `customerEmail: "not-an-email"`
+4. POST with `customerPhone: "98765abc12"`
+5. POST with `customerPhone: "123456789"` (9 digits)
+**Expected Results**: Each returns 400 `Validation failed` with `details[].field` set to the offending field and the matching message
+**Business Rule**: bookingValidator rules
+**Suggested Layer**: API
+
+---
+
+### TC-311: Client-side booking form validation blocks submission
+**Category**: Negative
+**Priority**: P1
+**Preconditions**: User is on `/events/:id` for a static event
+**Steps**:
+1. Click "Confirm Booking" with all fields empty
+2. Enter a phone with 9 digits and submit
+**Expected Results**: Inline errors appear under each field (phone: "Enter a valid 10-digit phone"); no POST is sent
+**Business Rule**: Booking form `validate()`
+**Suggested Layer**: E2E / Component
+
+---
+
+### TC-312: Non-numeric or invalid booking ID
+**Category**: Negative
+**Priority**: P2
+**Preconditions**: Valid token
+**Steps**:
+1. GET `/api/bookings/abc`
+2. DELETE `/api/bookings/abc`
+3. Navigate to `/bookings/abc`
+**Expected Results**: API returns a clean 400 or 404, never a 500 or stack trace. The UI shows "Booking not found"
+**Business Rule**: Discovered: `Number('abc')` = NaN is passed to Prisma
+**Suggested Layer**: API + E2E
+
+---
+
+### TC-313: Lookup by non-existent booking reference returns 404
+**Category**: Negative
+**Priority**: P2
+**Preconditions**: Valid token
+**Steps**:
+1. GET `/api/bookings/ref/Z-000000`
+**Expected Results**: 404 `Booking with reference "Z-000000" not found`
+**Business Rule**: bookingService.getBookingByRef
+**Suggested Layer**: API
+
+---
+
+### TC-314: Cancel a non-existent booking ID returns 404
+**Category**: Negative
+**Priority**: P2
+**Preconditions**: Valid token
+**Steps**:
+1. DELETE `/api/bookings/99999999`
+**Expected Results**: 404 `Booking with id 99999999 not found`
+**Business Rule**: bookingService.cancelBooking
+**Suggested Layer**: API
+
+---
+
+### TC-315: Cancel failure shows an error toast and keeps the booking
+**Category**: Negative
+**Priority**: P2
+**Preconditions**: User is on a booking card or the detail page
+**Steps**:
+1. Mock DELETE `/api/bookings/:id` to return 500
+2. Click Cancel, then confirm
+**Expected Results**: Error toast with the server message; dialog closes; no redirect; booking still listed
+**Business Rule**: `useCancelBooking` onError handlers
+**Suggested Layer**: E2E (route mock)
 
 ---
 
@@ -558,6 +818,99 @@ Scope: Booking Management (Flow 4 — View, Cancel, Clear, Refund Eligibility)
 **Expected Results**: `bookingRef` starts with "1-XXXXXX" (digit is used as-is, `toUpperCase()` has no effect on digits)
 **Business Rule**: `randomRef` — `prefix = (eventTitle?.[0] ?? 'E').toUpperCase()`
 **Suggested Layer**: API / Unit
+
+---
+
+### TC-409: Failed booking at the 9-booking limit still prunes the oldest booking
+**Category**: Edge Case
+**Priority**: P0
+**Preconditions**: User has exactly 9 bookings
+**Steps**:
+1. POST `/api/bookings` with a non-existent `eventId` (passes the validator, fails the event lookup)
+2. GET `/api/bookings`
+3. Repeat with a quantity larger than the available seats
+**Expected Results**: Expected: the request fails and the user still has 9 bookings. Likely actual: 404 or 400 is returned but the oldest booking was already deleted, leaving 8. Data loss bug: pruning runs before the event and seat checks
+**Business Rule**: FIFO pruning should only apply when a booking is created
+**Suggested Layer**: API
+
+---
+
+### TC-410: Same-event fallback burns a seat on a static event for ALL users
+**Category**: Edge Case
+**Priority**: P1
+**Preconditions**: User A has 9 bookings all on static event S; User B is logged in
+**Steps**:
+1. User B: note `availableSeats` for S
+2. User A: book S again
+3. User B: re-fetch S
+**Expected Results**: Shows the side effect: User B's `availableSeats` for S drops by the quantity A booked. A shared static event is mutated, which breaks sandbox isolation
+**Business Rule**: Sandbox isolation vs the `decrementSeats` fallback
+**Suggested Layer**: API
+
+---
+
+### TC-411: Clear All with zero bookings
+**Category**: Edge Case
+**Priority**: P2
+**Preconditions**: User has no bookings
+**Steps**:
+1. DELETE `/api/bookings`
+2. On `/bookings` click "Clear all bookings" and accept
+**Expected Results**: API returns 200 `0 booking(s) cleared`; the UI stays in the empty state with no error
+**Business Rule**: bookingService.clearAllBookings
+**Suggested Layer**: API + E2E
+
+---
+
+### TC-412: Quantity stepper bounds tied to available seats
+**Category**: Edge Case
+**Priority**: P1
+**Preconditions**: User-created event with `totalSeats` = 3
+**Steps**:
+1. Open `/events/:id`
+2. Click + until it is disabled
+**Expected Results**: The stepper stops at 3 and shows "(max 3)"; − is disabled at 1; for events with more than 10 seats the max is 10
+**Business Rule**: `maxQty = Math.min(10, availableSeats)`
+**Suggested Layer**: E2E / Component
+
+---
+
+### TC-413: Booking the last available seats then showing Sold Out
+**Category**: Edge Case
+**Priority**: P1
+**Preconditions**: User-created event with `totalSeats` = 2
+**Steps**:
+1. Book 2 tickets
+2. Revisit `/events/:id`
+3. Try POST quantity 1 via API
+**Expected Results**: The UI shows `#confirm-booking` disabled with the label "Sold Out" and the card shows "SOLD OUT". The API returns 400 `Only 0 seat(s) available, but 1 requested`
+**Business Rule**: Insufficient seats; sold-out UI
+**Suggested Layer**: E2E + API
+
+---
+
+### TC-414: Invalid pagination params fall back to defaults
+**Category**: Edge Case
+**Priority**: P3
+**Preconditions**: User has bookings
+**Steps**:
+1. GET `/api/bookings?page=abc&limit=0`
+2. GET `/api/bookings?page=-1`
+**Expected Results**: First: `page`=1, `limit`=10. Second: a clean 4xx or the first page. Never a 500 (a negative `skip` sent to Prisma)
+**Business Rule**: `Number(x) || default` in bookingService.getBookings
+**Suggested Layer**: API
+
+---
+
+### TC-415: Total price with decimal event price
+**Category**: Edge Case
+**Priority**: P2
+**Preconditions**: User-created event priced 99.99
+**Steps**:
+1. Book 3 tickets
+**Expected Results**: API `totalPrice` = 299.97 with no float drift such as 299.96999. The UI shows $300 because the formatter drops decimals; flag this if exact cents should be shown
+**Business Rule**: totalPrice = price × quantity
+**Suggested Layer**: API + E2E
 
 ---
 
@@ -704,3 +1057,80 @@ Scope: Booking Management (Flow 4 — View, Cancel, Clear, Refund Eligibility)
 **Expected Results**: `Pagination` component renders with correct `currentPage` and `totalPages`; clicking next page updates URL `?page=N` and loads next page of bookings
 **Business Rule**: Pagination in `BookingsContent` driven by `pagination` from API response
 **Suggested Layer**: E2E / Component
+
+---
+
+### TC-511: Dismissing the Clear All confirm() dialog keeps all bookings
+**Category**: UI State
+**Priority**: P1
+**Preconditions**: User has 2+ bookings
+**Steps**:
+1. `page.once('dialog', d => d.dismiss())`
+2. Click "Clear all bookings"
+**Expected Results**: No DELETE request is sent; all cards remain; the button label stays "Clear all bookings"
+**Business Rule**: `handleClearAll` — native `confirm()` guard
+**Suggested Layer**: E2E
+
+---
+
+### TC-512: Booking card ticket label pluralisation
+**Category**: UI State
+**Priority**: P3
+**Preconditions**: Bookings with quantity 1 and quantity 3
+**Steps**:
+1. Navigate to `/bookings`
+**Expected Results**: Cards read "1 ticket" and "3 tickets"
+**Business Rule**: BookingCard label
+**Suggested Layer**: Component
+
+---
+
+### TC-513: Cancel dialog text includes the booking ref and seat count
+**Category**: UI State
+**Priority**: P2
+**Preconditions**: A booking with quantity 2
+**Steps**:
+1. Click Cancel on the card
+2. Click "Cancel Booking" on the detail page
+**Expected Results**: Card dialog: "This will cancel <REF> and release 2 seat(s)…". Detail dialog: "Cancelling <REF> will release 2 seat(s)…"
+**Business Rule**: ConfirmDialog descriptions
+**Suggested Layer**: E2E / Component
+
+---
+
+### TC-514: Booking detail shows all sections and formatted values
+**Category**: UI State
+**Priority**: P2
+**Preconditions**: A booking for a static event
+**Steps**:
+1. Open `/bookings/:id`
+**Expected Results**: Event Details, Customer Details, Payment Summary, Refund and Booking Information sections are visible; `Booking ID` shows `#<id>`; prices use USD with no decimals; the status badge reads "confirmed"
+**Business Rule**: Booking detail page layout
+**Suggested Layer**: E2E
+
+---
+
+### TC-515: Bookings list error state with Retry
+**Category**: UI State
+**Priority**: P2
+**Preconditions**: Mock GET `/api/bookings` to return 500 once, then succeed
+**Steps**:
+1. Navigate to `/bookings`
+2. Click Retry
+**Expected Results**: "Couldn't load bookings" is shown with a Retry button; after Retry the list renders
+**Business Rule**: BookingsContent `isError` branch
+**Suggested Layer**: E2E (route mock)
+
+---
+
+### TC-516: Booking detail is not served from a stale cache after cancelling
+**Category**: UI State
+**Priority**: P2
+**Preconditions**: A booking exists
+**Steps**:
+1. Open `/bookings/:id`
+2. Cancel the booking; the page redirects to `/bookings`
+3. Click browser Back
+**Expected Results**: The detail page shows "Booking not found" instead of the stale booking data
+**Business Rule**: React Query `['booking', id]` key is not invalidated by `useCancelBooking` (only `['bookings']`)
+**Suggested Layer**: E2E
