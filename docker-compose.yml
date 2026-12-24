@@ -1,7 +1,20 @@
+# Run all Playwright tests in a container (no Node/browsers needed on the host):
+#   docker compose up --build
+#
+# Run a subset (any Playwright CLI args):
+#   docker compose run --rm --build tests tests/api
+#   docker compose run --rm --build tests --grep "booking"
+#
+# Results land on the host in ./playwright-report (HTML) and ./test-results.
 services:
   tests:
     build: .
-    # Mount report dirs so artifacts are accessible on the host after the run
+    image: eventhub-playwright-tests
+    # Chromium needs more shared memory than Docker's 64MB default
+    ipc: host
+    environment:
+      # Optional override for the API helper base URL
+      - API_URL=${API_URL:-https://api.eventhub.rahulshettyacademy.com/api}
     volumes:
       - ./playwright-report:/app/playwright-report
       - ./test-results:/app/test-results

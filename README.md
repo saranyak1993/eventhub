@@ -10,6 +10,30 @@ A full-stack ticket booking platform built with **Next.js 14**, **Express.js**, 
 
 ---
 
+## Run the Playwright Tests with Docker (no Node / browsers needed)
+
+The only requirement is [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker Engine + Compose).
+
+```bash
+git clone https://github.com/saranyak1993/eventhub.git
+cd eventhub
+docker compose up --build --exit-code-from tests
+```
+
+This builds an image from the official Playwright image (Node + Chromium pre-installed), runs **all** tests, and exits with the test result code.
+
+- HTML report: `./playwright-report/index.html` (open it in a browser)
+- Failure screenshots/videos: `./test-results/`
+
+Run a subset by passing Playwright CLI args:
+
+```bash
+docker compose run --rm --build tests tests/api          # only API tests
+docker compose run --rm --build tests --grep "TC-102"    # filter by title
+```
+
+---
+
 ## Prerequisites
 
 - **Node.js 18+**
